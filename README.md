@@ -22,6 +22,11 @@ O site e o agente usam as mesmas funções em `app/services/`. O agente nunca ac
 - **CR**: média ponderada por créditos, só com disciplinas do curso de Sistemas de Informação, truncada em 4 casas.
 - Disciplina **trancada** sai do CR, da frequência e da grade (reversível).
 - Toda alteração fica num **log**; "desfazer" reverte a última mensagem/ação inteira.
+- **Disciplina nova**: cadastrada no site (Histórico → "+ Nova disciplina") ou pelo bot. Com
+  horários, o sistema cria uma aula para cada dia do período; feriados já cancelados nas outras
+  disciplinas entram cancelados.
+- **Importar histórico**: o PDF "Histórico Escolar" baixado do portal do aluno cria ou atualiza
+  disciplinas e médias finais, depois de uma prévia que compara o CR do site com o oficial.
 
 ## Estrutura
 
@@ -33,7 +38,8 @@ app/
     attendance.py        regras de frequência
     grades.py            regras de notas e CR (inclui simulação)
     assessments.py       provas: datas, notas e avisos de data
-    courses.py           disciplinas: busca, trancar, regras, média final
+    courses.py           disciplinas: cadastro, horários, busca, trancar, regras, média final
+    transcript.py        importa o PDF do Histórico Escolar da UNIRIO (prévia + confirmação)
     changes.py           log de alterações e desfazer
   agent/
     tools.py             ferramentas que o LLM pode chamar (todas passam pelos serviços)

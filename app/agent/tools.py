@@ -238,6 +238,39 @@ DECLARATIONS: list[dict] = [
         },
     },
     {
+        "name": "cadastrar_disciplina",
+        "description": (
+            "Cadastra uma disciplina nova no período atual, com horários fixos da semana, e cria as "
+            "aulas do período. Use só quando o usuário pedir para adicionar/cadastrar uma disciplina "
+            "e informar nome, créditos e horários. Exige confirmação."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "nome": {"type": "string", "description": "Nome completo da disciplina."},
+                "creditos": {"type": "number"},
+                "horarios": {
+                    "type": "array",
+                    "description": "Horários fixos. Vazio se a disciplina não tem aula fixa.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "dia": {"type": "string", "description": "segunda, terça, quarta, quinta, sexta ou sábado"},
+                            "inicio": {"type": "string", "description": "HH:MM"},
+                            "fim": {"type": "string", "description": "HH:MM"},
+                        },
+                        "required": ["dia", "inicio", "fim"],
+                    },
+                },
+                "sigla": {"type": "string", "description": "Só se o usuário informar."},
+                "cobra_frequencia": {"type": "boolean", "description": "Padrão: true."},
+                "primeiro_dia": {**DAY_ARG, "description": "Primeiro dia de aula (AAAA-MM-DD). Só se o usuário informar."},
+                "ultimo_dia": {**DAY_ARG, "description": "Último dia de aula (AAAA-MM-DD). Só se o usuário informar."},
+            },
+            "required": ["nome", "creditos", "horarios"],
+        },
+    },
+    {
         "name": "confirmar_acao_pendente",
         "description": "Executa a ação que estava aguardando confirmação do usuário.",
         "parameters": {"type": "object", "properties": {}},
@@ -537,6 +570,56 @@ class AgentTools:
         return self._pending(
             f"marcar {course.name} ({course.term}º período) como cursada em {curso.upper()} "
             "(sai do CR)",
+            run,
+        )
+
+    def tool_cadastrar_disciplina(
+        self,
+        nome: str,
+        creditos: float,
+        horarios: Optional[list] = None,
+        sigla: Optional[str] = None,
+        cobra_frequencia: bool = True,
+        primeiro_dia: Optional[str] = None,
+        ultimo_dia: Optional[str] = None,
+    ) -> dict:
+        term = attendance_svc.current_term(self.db) or 1
+        slots = course_svc.validate_slots(
+            course_svc.SlotInput(
+                course_svc.parse_weekday(h.get("dia")), str(h.get("inicio", "")), str(h.get("fim", ""))
+            )
+            for h in horarios or []
+        )
+        start = self._day(primeiro_dia) if primeiro_dia else None
+        end = self._day(ultimo_dia) if ultimo_dia else None
+        if slots and (start is None or end is None):
+            found = course_svc.term_date_range(self.db, term)
+            if found is None:
+                raise ValueError(
+                    "Não sei as datas do período. Pergunte o primeiro e o último dia de aula."
+                )
+            start, end = start or found[0], end or found[1]
+        when = "; ".join(
+            f"{attendance_svc.WEEKDAY_NAMES[s.weekday]} {s.start}-{s.end}" for s in slots
+        ) or "sem horário fixo"
+        regra = "cobra frequência" if cobra_frequencia else "não cobra frequência"
+        credits = float(creditos)
+
+        def run(db: Session, batch: ChangeBatch) -> dict:
+            course = course_svc.create_course(
+                db, name=nome, code=sigla, credits=credits, term=term,
+                requires_attendance=bool(cobra_frequencia), slots=slots,
+                start=start, end=end, batch=batch,
+            )
+            return {
+                "ok": True,
+                "feito": f"{course.name} ({course.code}) cadastrada com {len(course.sessions)} aulas",
+            }
+
+        periodo = f", aulas de {br_date(start)} a {br_date(end)}" if slots else ""
+        return self._pending(
+            f"cadastrar {nome} no {term}º período ({br_number(credits)} créditos; {when}; "
+            f"{regra}{periodo})",
             run,
         )
 

@@ -1,0 +1,42 @@
+{% from "_slot_fields.html" import slot_fields %}
+<div class="sheet-backdrop" onclick="if (event.target === this) this.remove()">
+  <section class="sheet" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="sheet-title" style="--c: {{ color }}">
+    <span class="handle" aria-hidden="true"></span>
+    <header class="sheet-head">
+      <div><h2 id="sheet-title">Nova disciplina</h2></div>
+      <button class="close" onclick="this.closest('.sheet-backdrop').remove()" aria-label="Fechar">×</button>
+    </header>
+    <form class="sheet-body form" method="post" action="/disciplinas">
+      <label class="field">
+        <span>Nome</span>
+        <input type="text" name="nome" maxlength="120" required placeholder="ex.: Banco de Dados II">
+      </label>
+      <div class="field-pair">
+        <label class="field">
+          <span>Sigla <small>(opcional)</small></span>
+          <input type="text" name="sigla" maxlength="8" placeholder="ex.: BD2">
+        </label>
+        <label class="field">
+          <span>Créditos</span>
+          <input type="text" name="creditos" inputmode="decimal" required placeholder="4">
+        </label>
+      </div>
+      <div class="field-pair">
+        <label class="field">
+          <span>Período</span>
+          <input type="text" name="periodo" inputmode="numeric" value="{{ term }}" required>
+        </label>
+        <label class="field">
+          <span>Curso <small>(só SI entra no CR)</small></span>
+          <input type="text" name="curso" value="SI" maxlength="10" required>
+        </label>
+      </div>
+      <label class="check">
+        <input type="checkbox" name="cobra" checked>
+        <span>Cobra frequência mínima (75%)</span>
+      </label>
+      {{ slot_fields(start, end) }}
+      <button type="submit" class="btn">Cadastrar disciplina</button>
+    </form>
+  </section>
+</div>

@@ -13,14 +13,16 @@ from dataclasses import dataclass, field
 from typing import Optional
 from uuid import uuid4
 
+from sqlalchemy import inspect
 from sqlmodel import Session, SQLModel, select
 
-from app.models import Assessment, ChangeLog, ClassSession, Course
+from app.models import Assessment, ChangeLog, ClassSession, Course, ScheduleSlot
 
 ENTITIES: dict[str, type[SQLModel]] = {
     "course": Course,
     "classsession": ClassSession,
     "assessment": Assessment,
+    "scheduleslot": ScheduleSlot,
 }
 
 
@@ -34,6 +36,10 @@ class ChangeBatch:
 
 def snapshot(obj: SQLModel) -> dict:
     """Campos do registro em formato JSON (datas viram texto ISO)."""
+    state = inspect(obj, raiseerr=False)
+    if state is not None and state.expired_attributes and state.session is not None:
+        # Depois de um commit o registro fica "expirado" (campos vazios até a próxima leitura).
+        state.session.refresh(obj)
     return obj.model_dump(mode="json")
 
 

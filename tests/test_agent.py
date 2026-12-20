@@ -7,7 +7,7 @@
 from datetime import timedelta
 
 import pytest
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.agent.agent import Agent
 from app.agent.llm import LLMReply, ToolCall
@@ -219,3 +219,25 @@ def test_agent_stops_after_max_steps(engine):
     agent, _ = make_agent(engine, loop)
     reply = agent.reply("cr?")
     assert "Não consegui concluir" in reply.text
+
+
+def test_cadastrar_disciplina_after_confirmation(tools, db):
+    result = tools.call("cadastrar_disciplina", {
+        "nome": "Banco de Dados II",
+        "creditos": 4,
+        "horarios": [{"dia": "sexta-feira", "inicio": "18:00", "fim": "20:00"}],
+    })
+    assert result["aguardando_confirmacao"] is True
+    assert "sexta 18:00-20:00" in result["pergunta_ao_usuario"]
+    assert "12/10/2026" in result["pergunta_ao_usuario"]  # datas do período atual
+    done = tools.call("confirmar_acao_pendente", {})
+    assert done["ok"] is True
+    course = db.exec(select(Course).where(Course.name == "Banco de Dados II")).one()
+    assert course.term == 6 and len(course.sessions) == 1  # só a sexta 16/10 cabe até 22/10
+
+
+def test_cadastrar_disciplina_invalid_day(tools):
+    result = tools.call("cadastrar_disciplina", {
+        "nome": "X", "creditos": 4, "horarios": [{"dia": "domingo", "inicio": "8", "fim": "10"}],
+    })
+    assert result["ok"] is False

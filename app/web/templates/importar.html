@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}Importar histórico — Gerenciador Acadêmico{% endblock %}
+{% macro fmt(field, value) -%}
+  {%- if value is none -%}—
+  {%- elif field == 'status' -%}{{ value }}
+  {%- elif field == 'program' -%}{{ value }}
+  {%- else -%}{{ value | br }}{%- endif -%}
+{%- endmacro %}
+{% block content %}
+<header class="top">
+  <div class="top-inner">
+    <div>
+      <h1 class="page-title">Prévia da importação</h1>
+      <p class="top-sub">{{ plan.to_create | length }} para criar · {{ plan.to_update | length }} para atualizar · {{ plan.unchanged | length }} iguais</p>
+    </div>
+  </div>
+</header>
+
+<main class="page">
+  {% include "_flash.html" %}
+
+  <section class="card">
+    <h2 class="section-title">Conferência do CR</h2>
+    {% if plan.cr_ok %}
+      <p class="note">Depois de importar, o CR do site fica igual ao do histórico oficial: <strong>{{ plan.site_cr | br }}</strong>.</p>
+    {% else %}
+      <p class="flash flash-aviso">O CR do site ficaria diferente do oficial. Confira as disciplinas dos períodos marcados (por exemplo, uma disciplina de outro curso precisa estar com o curso certo para sair do CR).</p>
+    {% endif %}
+    <table class="import-table">
+      <thead><tr><th>Período</th><th>Oficial</th><th>Site</th></tr></thead>
+      <tbody>
+        {% for c in plan.checks %}
+          <tr class="{{ 'diff' if not c.ok }}">
+            <td>{{ c.term }}º ({{ c.label }})</td><td>{{ c.official | br }}</td><td>{{ c.site | br }}{% if not c.ok %} ⚠{% endif %}</td>
+          </tr>
+        {% endfor %}
+        <tr><td><strong>Geral</strong></td><td>{{ plan.official_cr | br }}</td><td>{{ plan.site_cr | br }}</td></tr>
+      </tbody>
+    </table>
+    <p class="note">O CR do site tem 4 casas; o oficial mostra 2 (truncado).</p>
+  </section>
+
+  {% if plan.to_create %}
+  <section>
+    <h2 class="section-title">Criar ({{ plan.to_create | length }})</h2>
+    <ul class="import-list">
+      {% for i in plan.to_create %}
+        <li>
+          <span><strong>{{ i.name }}</strong> <small>{{ i.code }} · {{ i.term }}º período</small></span>
+          <span class="import-what">{{ i.values.credits | br }} créditos · {{ i.values.status }}{% if i.values.final_grade is defined %} · média {{ i.values.final_grade | br }}{% endif %}</span>
+          {% if i.reason %}<small class="note">{{ i.reason }}</small>{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if plan.to_update %}
+  <section>
+    <h2 class="section-title">Atualizar ({{ plan.to_update | length }})</h2>
+    <ul class="import-list">
+      {% for i in plan.to_update %}
+        <li>
+          <span><strong>{{ i.name }}</strong> <small>{{ i.term }}º período</small></span>
+          <span class="import-what">
+            {% for field, change in i.changes.items() %}{{ field_labels[field] }}: {{ fmt(field, change[0]) }} → {{ fmt(field, change[1]) }}{% if not loop.last %} · {% endif %}{% endfor %}
+          </span>
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if plan.ignored %}
+  <section>
+    <h2 class="section-title">Fora da importação ({{ plan.ignored | length }})</h2>
+    <ul class="import-list">
+      {% for i in plan.ignored %}
+        <li><span><strong>{{ i.name }}</strong> <small>{{ i.code }} · {{ i.term }}º período</small></span><small class="note">{{ i.reason }}</small></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if plan.missing %}
+  <section>
+    <h2 class="section-title">No site, mas não no histórico</h2>
+    <p class="note">Ficam como estão. Confira se o nome ou o período estão diferentes.</p>
+    <ul class="import-list">
+      {% for c in plan.missing %}<li><span><strong>{{ c.name }}</strong> <small>{{ c.term }}º período</small></span></li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  <section class="card import-actions">
+    {% if plan.to_create or plan.to_update %}
+      <form method="post" action="/historico/importar/confirmar">
+        <input type="hidden" name="dados" value="{{ payload }}">
+        <button type="submit" class="btn">Importar {{ (plan.to_create | length) + (plan.to_update | length) }} alteração(ões)</button>
+      </form>
+      <p class="note">Tudo entra num lote só: "Desfazer" reverte a importação inteira. Horários das disciplinas em curso você define depois, no Histórico.</p>
+    {% else %}
+      <p class="note">O site já está igual ao histórico. Nada a importar.</p>
+    {% endif %}
+    <p><a href="/historico">Voltar sem importar</a></p>
+  </section>
+</main>
+{% endblock %}

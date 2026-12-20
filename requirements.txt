@@ -1,5 +1,6 @@
 sqlmodel>=0.0.22
 openpyxl>=3.1
+pypdf>=4.0
 pyyaml>=6
 google-genai>=1.0
 python-dotenv>=1.0

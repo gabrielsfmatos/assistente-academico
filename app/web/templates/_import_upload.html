@@ -1,0 +1,17 @@
+<div class="sheet-backdrop" onclick="if (event.target === this) this.remove()">
+  <section class="sheet" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="sheet-title" style="--c: {{ color }}">
+    <span class="handle" aria-hidden="true"></span>
+    <header class="sheet-head">
+      <div><h2 id="sheet-title">Importar histórico</h2></div>
+      <button class="close" onclick="this.closest('.sheet-backdrop').remove()" aria-label="Fechar">×</button>
+    </header>
+    <form class="sheet-body form" method="post" action="/historico/importar" enctype="multipart/form-data">
+      <p class="note">Baixe o <strong>Histórico Escolar</strong> em PDF no portal do aluno (ensino.unirio.br) e envie aqui. Nada é gravado antes de você conferir a prévia.</p>
+      <label class="field">
+        <span>Arquivo PDF</span>
+        <input type="file" name="arquivo" accept="application/pdf,.pdf" required>
+      </label>
+      <button type="submit" class="btn">Ver prévia</button>
+    </form>
+  </section>
+</div>
