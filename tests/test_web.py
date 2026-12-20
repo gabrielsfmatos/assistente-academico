@@ -373,3 +373,27 @@ def test_import_rejects_non_pdf(client):
     r = client.post("/historico/importar", files={"arquivo": ("x.txt", b"oi", "text/plain")},
                     follow_redirects=False)
     assert "erro=" in r.headers["location"]
+
+
+def test_import_preview_link_select_and_refresh(client, db, monkeypatch):
+    import html as html_lib
+
+    from app.services import transcript as tr
+    from tests.test_transcript import SAMPLE
+
+    other = Course(name="Nome Totalmente Diferente", term=1, credits=4, final_grade=10,
+                   status=CourseStatus.PASSED)
+    db.add(other)
+    db.commit()
+    monkeypatch.setattr(tr, "extract_text", lambda data: SAMPLE)
+    r = client.post("/historico/importar", files={"arquivo": ("h.pdf", b"%PDF-1.4", "application/pdf")})
+    assert 'name="vinculo_1:TIN0001"' in r.text
+    payload = html_lib.unescape(r.text.split('name="dados" value="', 1)[1].split('">', 1)[0])
+
+    r = client.post("/historico/importar/previa", data={"dados": payload, "vinculo_1:TIN0001": str(other.id)})
+    assert "nome: Nome Totalmente Diferente → Fundamentos de Teste" in html_lib.unescape(r.text)
+
+    client.post("/historico/importar/confirmar", data={"dados": payload, "vinculo_1:TIN0001": str(other.id)})
+    db.refresh(other)
+    assert other.name == "Fundamentos de Teste"
+    assert len(db.exec(select(Course).where(Course.name == "Fundamentos de Teste")).all()) == 1

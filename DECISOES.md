@@ -190,3 +190,9 @@ o sistema corrigiu as 7 inconsistências de regra encontradas na planilha.
   no CR oficial; atividades sem créditos ficam de fora. A prévia compara o CR de cada período com
   o oficial (2 casas, truncado) e aponta divergências. Testado com o histórico real: CR 9,40 igual
   ao oficial depois de marcar Cálculo II como cursada em outro curso.
+- **Correção (casamento de nomes):** no uso real, "Cálculo I" (site) não casou com "Cálculo
+  Diferencial e Integral I" (PDF) e seria criada em duplicata (CR do 2º período 9,70 em vez de
+  9,65). Agora o importador casa por sigla/nome igual, depois por nome abreviado ou parecido (só
+  com um candidato de cada lado e respeitando o numeral: "Cálculo II" não casa com "... I"), e a
+  disciplina passa a usar o nome oficial do histórico. Na prévia, cada linha sem par pode ser
+  vinculada à mão a uma disciplina do site.

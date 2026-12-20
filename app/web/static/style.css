@@ -618,3 +618,6 @@ input[type="file"] { padding: .55rem; }
 .import-list small { color: var(--suave); }
 .import-what { font-size: .9rem; color: var(--tinta); }
 .import-actions { display: grid; gap: .5rem; margin-top: 1rem; }
+.link-pick { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .3rem; font-size: .88rem; color: var(--suave); }
+.link-pick select { min-height: 2.4rem; font-size: .9rem; }
+#import-form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }

@@ -625,6 +625,26 @@ def create_app(engine=None, today_fn=date.today, password: Optional[str] = None)
     def import_sheet(request: Request):
         return templates.TemplateResponse(request, "_import_upload.html", {"color": COURSE_COLOR})
 
+    def parse_links(form) -> dict[str, Optional[int]]:
+        """Vínculos escolhidos na prévia: vinculo_<período:código> = id da disciplina ou 'nova'."""
+        links: dict[str, Optional[int]] = {}
+        for name, value in form.multi_items():
+            if name.startswith("vinculo_"):
+                value = str(value)
+                links[name.removeprefix("vinculo_")] = int(value) if value.isdigit() else None
+        return links
+
+    def import_page(request: Request, db: Session, transcript, links=None) -> HTMLResponse:
+        plan = transcript_svc.plan_import(db, transcript, links)
+        return page(
+            request, "importar.html", "historico", db,
+            plan=plan,
+            transcript=transcript,
+            payload=json.dumps(transcript_svc.transcript_to_dict(transcript), ensure_ascii=False),
+            field_labels={"name": "nome", "credits": "créditos", "final_grade": "média", "status": "situação",
+                          "program": "curso"},
+        )
+
     @app.post("/historico/importar", response_class=HTMLResponse)
     async def import_preview(
         request: Request, arquivo: UploadFile = File(...), db: Session = Depends(get_db)
@@ -634,21 +654,24 @@ def create_app(engine=None, today_fn=date.today, password: Optional[str] = None)
             transcript = transcript_svc.parse_transcript(transcript_svc.extract_text(data))
         except transcript_svc.TranscriptError as exc:
             return back_to("/historico", erro=str(exc))
-        plan = transcript_svc.plan_import(db, transcript)
-        return page(
-            request, "importar.html", "historico", db,
-            plan=plan,
-            transcript=transcript,
-            payload=json.dumps(transcript_svc.transcript_to_dict(transcript), ensure_ascii=False),
-            field_labels={"credits": "créditos", "final_grade": "média", "status": "situação",
-                          "program": "curso"},
-        )
+        return import_page(request, db, transcript)
+
+    @app.post("/historico/importar/previa", response_class=HTMLResponse)
+    async def import_refresh(request: Request, db: Session = Depends(get_db)):
+        """Refaz a prévia com os vínculos escolhidos (sem enviar o PDF de novo)."""
+        form = await request.form()
+        try:
+            transcript = transcript_svc.transcript_from_dict(json.loads(str(form.get("dados", ""))))
+        except (ValueError, json.JSONDecodeError) as exc:
+            return back_to("/historico", erro=str(exc))
+        return import_page(request, db, transcript, parse_links(form))
 
     @app.post("/historico/importar/confirmar")
-    def import_confirm(dados: str = Form(...), db: Session = Depends(get_db)):
+    async def import_confirm(request: Request, db: Session = Depends(get_db)):
+        form = await request.form()
         try:
-            transcript = transcript_svc.transcript_from_dict(json.loads(dados))
-            plan = transcript_svc.plan_import(db, transcript)
+            transcript = transcript_svc.transcript_from_dict(json.loads(str(form.get("dados", ""))))
+            plan = transcript_svc.plan_import(db, transcript, parse_links(form))
             created, updated = transcript_svc.apply_import(db, plan, ChangeBatch(source="site"))
         except (ValueError, json.JSONDecodeError) as exc:
             db.rollback()

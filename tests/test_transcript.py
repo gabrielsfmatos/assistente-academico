@@ -180,3 +180,53 @@ def test_pretty_name():
     assert tr.pretty_name("GESTÃO DE PROCESSOS DE NEGÓCIOS") == "Gestão de Processos de Negócios"
     assert tr.pretty_name("CÁLCULO II") == "Cálculo II"
     assert tr.pretty_name("Engenharia de Software I") == "Engenharia de Software I"
+
+
+def _add(db, **kwargs):
+    course = Course(**kwargs)
+    db.add(course)
+    db.commit()
+    db.refresh(course)
+    return course
+
+
+def test_abbreviated_name_matches_and_takes_official_name(db, transcript):
+    # No site: "Introdução à Eng. de Software II" escrita curta. No PDF, o nome completo.
+    short = _add(db, name="Introdução Software II", term=1, credits=2, final_grade=8,
+                 status=CourseStatus.PASSED)
+    plan = tr.plan_import(db, transcript)
+    item = next(i for i in plan.items if i.course_id == short.id)
+    assert item.action == "atualizar"
+    assert item.changes == {"name": ("Introdução Software II", "Introdução à Engenharia de Software II")}
+    assert short not in plan.missing
+    tr.apply_import(db, plan)
+    db.refresh(short)
+    assert short.name == "Introdução à Engenharia de Software II"
+
+
+def test_calculo_i_matches_full_name_but_not_calculo_ii():
+    row = tr.TranscriptRow("TMT0045", "Cálculo Diferencial e Integral I", 60, 4, 10, 100, "APV", "Aprovado")
+    assert tr._similar(row, Course(name="Cálculo I", term=2, credits=4))
+    assert not tr._similar(row, Course(name="Cálculo II", term=2, credits=4))
+    assert not tr._similar(row, Course(name="Cálculo Diferencial e Integral II", term=2, credits=4))
+    row2 = tr.TranscriptRow("TIN0230", "Engenharia de Software II", 60, 4, 9, 100, "APV", "Aprovado")
+    assert not tr._similar(row2, Course(name="Engenharia de Software I", term=5, credits=4))
+
+
+def test_manual_link_in_preview(db, transcript):
+    other = _add(db, name="Nome Totalmente Diferente", term=1, credits=4, final_grade=10,
+                 status=CourseStatus.PASSED)
+    plan = tr.plan_import(db, transcript)
+    created = next(i for i in plan.items if i.name == "Fundamentos de Teste")
+    assert created.action == "criar"
+    assert (other.id, other.name) in created.candidates  # opção de vínculo na prévia
+    assert other in plan.missing
+
+    linked = tr.plan_import(db, transcript, {created.key: other.id})
+    item = next(i for i in linked.items if i.key == created.key)
+    assert item.action == "atualizar" and item.course_id == other.id
+    assert other not in linked.missing
+
+    # "criar como nova" também pode ser forçado para uma linha que casaria sozinha.
+    forced = tr.plan_import(db, transcript, {tr.link_key(5, "TMQ0008"): None})
+    assert next(i for i in forced.items if i.key == "5:TMQ0008").action == "criar"
