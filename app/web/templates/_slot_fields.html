@@ -1,0 +1,30 @@
+{# Campos de horários e do intervalo de aulas, usados em "Nova disciplina" e "Definir horários". #}
+{% macro slot_fields(start, end) %}
+  <fieldset class="field">
+    <legend>Horários <small>(deixe em branco se não tem aula fixa, como extensão)</small></legend>
+    <div class="slot-rows">
+      {% for n in range(1, SLOT_ROWS + 1) %}
+        <div class="slot-row">
+          <select name="dia_{{ n }}" aria-label="Dia do horário {{ n }}">
+            <option value="">—</option>
+            {% for d in range(6) %}<option value="{{ d }}">{{ LONG_DAYS[d] }}</option>{% endfor %}
+          </select>
+          <input type="time" name="inicio_{{ n }}" aria-label="Início do horário {{ n }}">
+          <span aria-hidden="true">às</span>
+          <input type="time" name="fim_{{ n }}" aria-label="Fim do horário {{ n }}">
+        </div>
+      {% endfor %}
+    </div>
+  </fieldset>
+  <div class="field-pair">
+    <label class="field">
+      <span>Primeiro dia de aula</span>
+      <input type="date" name="aulas_de" value="{{ start.isoformat() if start }}">
+    </label>
+    <label class="field">
+      <span>Último dia de aula</span>
+      <input type="date" name="aulas_ate" value="{{ end.isoformat() if end }}">
+    </label>
+  </div>
+  <p class="note">As aulas são criadas como presença em cada dia do intervalo. Dias em que todas as outras aulas já estão canceladas (feriados) entram como cancelados.</p>
+{% endmacro %}

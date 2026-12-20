@@ -13,8 +13,14 @@
   </div>
 </header>
 
+
 <main class="page">
   {% include "_flash.html" %}
+
+  <div class="page-actions">
+    <button class="chip" hx-get="/disciplinas/nova" hx-target="#sheet-root" hx-swap="innerHTML">+ Nova disciplina</button>
+    <button class="chip" hx-get="/historico/importar" hx-target="#sheet-root" hx-swap="innerHTML">Importar histórico (PDF)</button>
+  </div>
 
   {% if sim_courses %}
   <section class="card sim">

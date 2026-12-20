@@ -1,3 +1,4 @@
+{% from "_slot_fields.html" import slot_fields %}
 <div class="sheet-backdrop" onclick="if (event.target === this) this.remove()">
   <section class="sheet" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="sheet-title" style="--c: {{ color }}">
     <span class="handle" aria-hidden="true"></span>
@@ -26,6 +27,19 @@
         <p class="note">{{ summary.absences }} falta{{ 's' if summary.absences != 1 }}{% if summary.requires_attendance %} de {{ summary.max_absences }} permitidas{% endif %}.</p>
       {% endif %}
 
+      {% if needs_schedule %}
+        <h3>Definir horários</h3>
+        <p class="note">Esta disciplina ainda não está na grade da semana.</p>
+        <form class="form" method="post" action="/disciplinas/{{ c.id }}/horarios">
+          <label class="field">
+            <span>Sigla <small>(aparece na grade)</small></span>
+            <input type="text" name="sigla" maxlength="8" value="{{ suggested_code }}">
+          </label>
+          {{ slot_fields(start, end) }}
+          <button type="submit" class="btn">Salvar horários</button>
+        </form>
+      {% endif %}
+
       <h3>Ajustes</h3>
       <div class="settings">
         <form method="post" action="/disciplinas/{{ c.id }}/curso" class="inline-form">
@@ -45,5 +59,10 @@
         {% endif %}
       </div>
     </div>
+    <footer class="sheet-foot">
+      <form method="post" action="/disciplinas/{{ c.id }}/excluir">
+        <button type="submit" class="link-danger">Excluir disciplina</button>
+      </form>
+    </footer>
   </section>
 </div>

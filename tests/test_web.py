@@ -293,3 +293,83 @@ def test_calendar_picker_jumps_to_any_week(client):
 
 def test_css_url_has_version(client):
     assert '/static/style.css?v=' in client.get("/").text  # muda quando o CSS muda
+
+
+# ---------- cadastro de disciplinas e importação do histórico ----------
+
+
+def test_history_has_new_course_and_import_buttons(client):
+    html = client.get("/historico").text
+    assert 'hx-get="/disciplinas/nova"' in html and 'hx-get="/historico/importar"' in html
+
+
+def test_new_course_sheet_prefills_term_dates(client):
+    html = client.get("/disciplinas/nova").text
+    assert 'name="periodo" inputmode="numeric" value="6"' in html
+    assert 'value="2026-10-12"' in html and 'value="2026-10-22"' in html
+
+
+def test_create_course_from_site(client, db):
+    r = client.post("/disciplinas", data={
+        "nome": "Banco de Dados II", "sigla": "bd2", "creditos": "4", "periodo": "6", "curso": "SI",
+        "cobra": "on", "dia_1": "4", "inicio_1": "18:00", "fim_1": "20:00",
+        "aulas_de": "2026-10-12", "aulas_ate": "2026-10-23",
+    }, follow_redirects=False)
+    assert r.status_code == 303 and "ok=" in r.headers["location"]
+    course = db.exec(select(Course).where(Course.code == "BD2")).one()
+    assert len(course.sessions) == 2 and course.requires_attendance
+    assert "block-%d-2026-10-16" % course.id in client.get("/").text  # aparece na grade
+
+
+def test_create_course_error_is_shown(client):
+    r = client.post("/disciplinas", data={"nome": "X", "creditos": "", "periodo": "6"},
+                    follow_redirects=False)
+    assert "erro=" in r.headers["location"]
+
+
+def test_schedule_form_for_course_without_classes(client, db):
+    client.post("/disciplinas", data={"nome": "Ciência de Dados", "creditos": "3", "periodo": "6"})
+    course = db.exec(select(Course).where(Course.name == "Ciência de Dados")).one()
+    html = client.get(f"/disciplinas/{course.id}").text
+    assert "Definir horários" in html and 'value="CD"' in html
+    client.post(f"/disciplinas/{course.id}/horarios", data={
+        "sigla": "CDD", "dia_1": "2", "inicio_1": "10:00", "fim_1": "12:00",
+        "aulas_de": "2026-10-12", "aulas_ate": "2026-10-23",
+    })
+    db.refresh(course)
+    assert course.code == "CDD" and len(course.sessions) == 2
+    assert "Definir horários" not in client.get(f"/disciplinas/{course.id}").text
+
+
+def test_delete_course_from_site(client, db):
+    client.post("/disciplinas/3/excluir")
+    db.expire_all()
+    assert db.get(Course, 3) is None
+    client.post("/desfazer")
+    db.expire_all()
+    assert db.get(Course, 3) is not None
+
+
+def test_import_preview_and_confirm(client, db, monkeypatch):
+    from app.services import transcript as tr
+    from tests.test_transcript import SAMPLE
+
+    monkeypatch.setattr(tr, "extract_text", lambda data: SAMPLE)
+    r = client.post("/historico/importar", files={"arquivo": ("h.pdf", b"%PDF-1.4", "application/pdf")})
+    assert r.status_code == 200
+    assert "Prévia da importação" in r.text and "Ciência de Dados" in r.text
+    assert "fica igual ao do histórico oficial" in r.text
+    assert db.exec(select(Course).where(Course.name == "Ciência de Dados")).first() is None
+
+    payload = r.text.split('name="dados" value="', 1)[1].split('">', 1)[0]
+    import html as html_lib
+    r = client.post("/historico/importar/confirmar", data={"dados": html_lib.unescape(payload)},
+                    follow_redirects=False)
+    assert "ok=" in r.headers["location"]
+    assert db.exec(select(Course).where(Course.name == "Ciência de Dados")).first() is not None
+
+
+def test_import_rejects_non_pdf(client):
+    r = client.post("/historico/importar", files={"arquivo": ("x.txt", b"oi", "text/plain")},
+                    follow_redirects=False)
+    assert "erro=" in r.headers["location"]

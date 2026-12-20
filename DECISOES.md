@@ -168,3 +168,25 @@ o sistema corrigiu as 7 inconsistências de regra encontradas na planilha.
   - cookie só por HTTPS e cabeçalhos de segurança (o site não pode ser embutido em outra página).
 - **Vários usuários (amigos):** decidi não fazer agora. Exigiria dono em todas as tabelas e
   consultas, contas individuais, tela de cadastro de disciplinas e regras por faculdade.
+
+## 20/12/2026
+
+- **Cadastro de disciplinas:** até aqui as disciplinas só entravam pela planilha antiga. Agora há
+  "+ Nova disciplina" no Histórico e o comando no bot (com confirmação). Cadastrar não é só nome
+  e créditos: com horários, o sistema gera as aulas do período (uma por dia de aula), porque a
+  frequência depende delas. O intervalo vem das aulas já cadastradas no período e pode ser
+  ajustado; dias em que todas as aulas já estão canceladas (feriados) entram cancelados.
+- **Integração com o portal do aluno (ensino.unirio.br):** o portal tem uma API interna, mas não
+  oficial. Opções avaliadas:
+  - sincronização automática no servidor: descartada por ora (senha da UNIRIO num servidor
+    público, API pode mudar, termos de uso não verificados);
+  - **importar o PDF do Histórico Escolar** (escolhida): a senha não passa pelo sistema e o PDF
+    tem texto de verdade (sem OCR). O portal só mostra a média final, então o PDF cobre o começo
+    do semestre (criar as disciplinas) e o fim (lançar as médias). P1, P2 e faltas continuam no
+    site e no bot.
+- **Regras da importação:** prévia antes de gravar; tudo num lote (um "desfazer" reverte tudo);
+  disciplina em curso no PDF não apaga média lançada no site; o curso (SI ou outro) de quem já
+  existe é mantido, porque o PDF não informa; aproveitamento/dispensa (ADI) fica fora do CR, como
+  no CR oficial; atividades sem créditos ficam de fora. A prévia compara o CR de cada período com
+  o oficial (2 casas, truncado) e aponta divergências. Testado com o histórico real: CR 9,40 igual
+  ao oficial depois de marcar Cálculo II como cursada em outro curso.

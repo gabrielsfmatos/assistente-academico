@@ -11,6 +11,7 @@ e abrir http://127.0.0.1:8000
 """
 
 import asyncio
+import json
 import logging
 import os
 from datetime import date, timedelta
@@ -21,7 +22,7 @@ from typing import Optional
 from urllib.parse import urlencode, urlsplit
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Form, Request
+from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -33,6 +34,7 @@ from app.services import assessments as assessment_svc
 from app.services import attendance as attendance_svc
 from app.services import courses as course_svc
 from app.services import grades as grades_svc
+from app.services import transcript as transcript_svc
 from app.services.changes import ChangeBatch, undo_last_batch
 from app.web import auth
 
@@ -53,6 +55,7 @@ STATUS_LABELS = {
 # Cor única das disciplinas (cabeçalho dos painéis e datas das provas). As aulas
 # são coloridas pelo que aconteceu: presença, falta ou sem aula (ver style.css).
 COURSE_COLOR = "#1D2A5B"
+SLOT_ROWS = 3  # linhas de horário no formulário de disciplina
 
 
 def br(value) -> str:
@@ -79,6 +82,41 @@ def parse_grade(text: str) -> Optional[float]:
     return grade
 
 
+def parse_slots(form) -> list[course_svc.SlotInput]:
+    """Horários do formulário: dia_1/inicio_1/fim_1, dia_2/... (linhas vazias são ignoradas)."""
+    slots = []
+    for n in range(1, SLOT_ROWS + 1):
+        day = str(form.get(f"dia_{n}", "")).strip()
+        start = str(form.get(f"inicio_{n}", "")).strip()
+        end = str(form.get(f"fim_{n}", "")).strip()
+        if not day and not start and not end:
+            continue
+        if not (day and start and end):
+            raise ValueError(f"Horário {n}: preencha o dia, o início e o fim.")
+        slots.append(course_svc.SlotInput(int(day), start, end))
+    return slots
+
+
+def parse_number(text, what: str) -> float:
+    raw = str(text or "").strip().replace(",", ".")
+    if not raw:
+        raise ValueError(f"Informe {what}.")
+    try:
+        return float(raw)
+    except ValueError:
+        raise ValueError(f"Valor inválido para {what}: {raw}.") from None
+
+
+def parse_date(text) -> Optional[date]:
+    text = str(text or "").strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise ValueError(f"Data inválida: {text}.") from None
+
+
 def relative_day(day: date, today: date) -> str:
     delta = (day - today).days
     if delta == 0:
@@ -92,6 +130,7 @@ def relative_day(day: date, today: date) -> str:
 
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 templates.env.globals.update(
+    SLOT_ROWS=SLOT_ROWS,
     MONTHS=MONTHS, SHORT_MONTHS=SHORT_MONTHS, SHORT_DAYS=SHORT_DAYS, LONG_DAYS=LONG_DAYS,
     STATUS_LABELS=STATUS_LABELS,
 )
@@ -513,6 +552,114 @@ def create_app(engine=None, today_fn=date.today, password: Optional[str] = None)
             ctx["current"] = grades_svc.current_cr(db)
         return templates.TemplateResponse(request, "_sim_result.html", ctx)
 
+    # ------------------------------------------------------------ cadastro
+
+    def range_for(db: Session, term: Optional[int]) -> tuple[Optional[date], Optional[date]]:
+        found = course_svc.term_date_range(db, term) if term else None
+        return found if found else (None, None)
+
+    @app.get("/disciplinas/nova", response_class=HTMLResponse)
+    def new_course_sheet(request: Request, db: Session = Depends(get_db)):
+        term = attendance_svc.current_term(db) or 1
+        start, end = range_for(db, term)
+        return templates.TemplateResponse(
+            request, "_course_new.html",
+            {"term": term, "start": start, "end": end, "color": COURSE_COLOR},
+        )
+
+    @app.post("/disciplinas")
+    async def create_course(request: Request, db: Session = Depends(get_db)):
+        form = await request.form()
+        try:
+            credits = parse_number(form.get("creditos"), "os créditos")
+            term = int(parse_number(form.get("periodo"), "o período"))
+            course = course_svc.create_course(
+                db,
+                name=str(form.get("nome", "")),
+                code=str(form.get("sigla", "")),
+                credits=credits,
+                term=term,
+                program=str(form.get("curso", "")) or "SI",
+                requires_attendance=form.get("cobra") is not None,
+                slots=parse_slots(form),
+                start=parse_date(form.get("aulas_de")),
+                end=parse_date(form.get("aulas_ate")),
+                batch=ChangeBatch(source="site"),
+            )
+        except ValueError as exc:
+            db.rollback()
+            return back_to("/historico", erro=str(exc))
+        total = len(course.sessions)
+        detail = f" com {total} aulas" if total else " (sem horários)"
+        return back_to("/historico", ok=f"{course.name} cadastrada{detail}.")
+
+    @app.post("/disciplinas/{course_id}/horarios")
+    async def set_schedule(course_id: int, request: Request, db: Session = Depends(get_db)):
+        form = await request.form()
+        try:
+            total = course_svc.set_schedule(
+                db,
+                course_id,
+                parse_slots(form),
+                parse_date(form.get("aulas_de")),
+                parse_date(form.get("aulas_ate")),
+                code=str(form.get("sigla", "")),
+                batch=ChangeBatch(source="site"),
+            )
+        except ValueError as exc:
+            db.rollback()
+            return back_to("/historico", erro=str(exc))
+        return back_to("/historico", ok=f"Horários salvos: {total} aulas na grade.")
+
+    @app.post("/disciplinas/{course_id}/excluir")
+    def delete_course(course_id: int, db: Session = Depends(get_db)):
+        try:
+            name = course_svc.delete_course(db, course_id, batch=ChangeBatch(source="site"))
+        except ValueError as exc:
+            return back_to("/historico", erro=str(exc))
+        return back_to("/historico", ok=f"{name} excluída.")
+
+    # ------------------------------------------------------------ importar histórico (PDF)
+
+    @app.get("/historico/importar", response_class=HTMLResponse)
+    def import_sheet(request: Request):
+        return templates.TemplateResponse(request, "_import_upload.html", {"color": COURSE_COLOR})
+
+    @app.post("/historico/importar", response_class=HTMLResponse)
+    async def import_preview(
+        request: Request, arquivo: UploadFile = File(...), db: Session = Depends(get_db)
+    ):
+        data = await arquivo.read(transcript_svc.MAX_PDF_BYTES + 1)
+        try:
+            transcript = transcript_svc.parse_transcript(transcript_svc.extract_text(data))
+        except transcript_svc.TranscriptError as exc:
+            return back_to("/historico", erro=str(exc))
+        plan = transcript_svc.plan_import(db, transcript)
+        return page(
+            request, "importar.html", "historico", db,
+            plan=plan,
+            transcript=transcript,
+            payload=json.dumps(transcript_svc.transcript_to_dict(transcript), ensure_ascii=False),
+            field_labels={"credits": "créditos", "final_grade": "média", "status": "situação",
+                          "program": "curso"},
+        )
+
+    @app.post("/historico/importar/confirmar")
+    def import_confirm(dados: str = Form(...), db: Session = Depends(get_db)):
+        try:
+            transcript = transcript_svc.transcript_from_dict(json.loads(dados))
+            plan = transcript_svc.plan_import(db, transcript)
+            created, updated = transcript_svc.apply_import(db, plan, ChangeBatch(source="site"))
+        except (ValueError, json.JSONDecodeError) as exc:
+            db.rollback()
+            return back_to("/historico", erro=str(exc))
+        if not created and not updated:
+            return back_to("/historico", ok="Nada a importar: o site já está igual ao histórico.")
+        return back_to(
+            "/historico",
+            ok=f"Histórico importado: {created} disciplina(s) criada(s), {updated} atualizada(s).",
+        )
+
     @app.get("/disciplinas/{course_id}", response_class=HTMLResponse)
     def course_sheet(request: Request, course_id: int, db: Session = Depends(get_db)):
         course = db.get(Course, course_id)
@@ -522,6 +669,11 @@ def create_app(engine=None, today_fn=date.today, password: Optional[str] = None)
         summary = None
         if is_current and course.sessions and course.status != CourseStatus.DROPPED:
             summary = attendance_svc.summarize_course(db, course, today_fn())
+        needs_schedule = (
+            is_current and course.status != CourseStatus.DROPPED
+            and not course.sessions and not course.schedule
+        )
+        start, end = range_for(db, course.term) if needs_schedule else (None, None)
         return templates.TemplateResponse(
             request,
             "_course_sheet.html",
@@ -531,6 +683,10 @@ def create_app(engine=None, today_fn=date.today, password: Optional[str] = None)
                 "is_current": is_current,
                 "counts": grades_svc.counts_for_cr(course),
                 "summary": summary,
+                "needs_schedule": needs_schedule,
+                "start": start,
+                "end": end,
+                "suggested_code": course.code or course_svc.suggest_code(course.name),
             },
         )
 
