@@ -232,6 +232,10 @@ class PlanItem:
     changes: dict = field(default_factory=dict)  # campo -> (antes, depois)
     values: dict = field(default_factory=dict)  # campos da disciplina nova ou atualizada
     reason: str = ""  # por que foi ignorada, ou observação
+    key: str = ""  # período:código, usado para vincular na prévia
+    pdf_name: str = ""  # nome no histórico, quando difere do nome no site
+    linked: bool = False  # vínculo escolhido na prévia
+    candidates: list = field(default_factory=list)  # (id, nome) de disciplinas do site sem par
 
 
 @dataclass
@@ -282,23 +286,84 @@ def _two(value: Decimal) -> Decimal:
     return value.quantize(Decimal("0.01"), rounding=ROUND_DOWN)
 
 
-def _match(row: TranscriptRow, pool: list[Course], used: set[int]) -> Optional[Course]:
-    """Disciplina do banco que corresponde à linha do histórico (mesmo período)."""
-    free = [c for c in pool if c.id not in used]
-    by_code = [c for c in free if c.code and c.code.upper() == row.code]
-    if by_code:
-        return by_code[0]
-    target = _plain(row.name)
-    exact = [c for c in free if _plain(c.name) == target]
-    if exact:
-        return exact[0]
-    scored = sorted(
-        ((difflib.SequenceMatcher(None, _plain(c.name), target).ratio(), c) for c in free),
-        key=lambda x: -x[0],
-    )
-    if scored and scored[0][0] >= 0.85:
-        return scored[0][1]
-    return None
+def _words(name: str) -> list[str]:
+    """Palavras que identificam a disciplina: sem acento, sem 'de', 'e', 'a'..."""
+    return [w for w in re.split(r"[\s\-/]+", _plain(name)) if w and w not in SMALL_WORDS]
+
+
+def link_key(term: int, code: str) -> str:
+    """Identifica uma linha do histórico na prévia (para vincular a uma disciplina do site)."""
+    return f"{term}:{code}"
+
+
+def _same(row: TranscriptRow, course: Course) -> bool:
+    """Mesma disciplina, escrita igual: mesma sigla ou mesmo nome (sem acento e maiúsculas)."""
+    return bool(course.code and course.code.upper() == row.code) or _plain(course.name) == _plain(row.name)
+
+
+def _abbreviated(short: str, full: str) -> bool:
+    """'Cálculo I' é forma curta de 'Cálculo Diferencial e Integral I'.
+
+    Todas as palavras do nome curto aparecem no longo, na mesma ordem, a primeira palavra é a
+    mesma e o numeral do fim (I, II...) também. 'Cálculo II' não casa com '... Integral I'.
+    """
+    a, b = _words(short), _words(full)
+    if not a or len(a) >= len(b) or a[0] != b[0]:
+        return False
+    if ROMAN_RE.match(b[-1]) or ROMAN_RE.match(a[-1]):
+        if a[-1] != b[-1]:
+            return False
+    it = iter(b)
+    return all(word in it for word in a)
+
+
+def _similar(row: TranscriptRow, course: Course) -> bool:
+    """Mesma disciplina com o nome escrito de outro jeito (abreviado ou com pequenas diferenças)."""
+    site, pdf = course.name, row.name
+    if _abbreviated(site, pdf) or _abbreviated(pdf, site):
+        return True
+    a, b = _words(site), _words(pdf)
+    if (ROMAN_RE.match(a[-1] if a else "") or ROMAN_RE.match(b[-1] if b else "")) and a[-1:] != b[-1:]:
+        return False  # "Engenharia de Software I" x "Engenharia de Software II"
+    return difflib.SequenceMatcher(None, _plain(site), _plain(pdf)).ratio() >= 0.85
+
+
+def _match_term(
+    rows: list[TranscriptRow], pool: list[Course], links: dict[str, Optional[int]], term: int
+) -> dict[int, Course]:
+    """Casa as linhas de um período com as disciplinas do site. Retorna índice da linha -> disciplina.
+
+    Ordem: vínculo escolhido na prévia > sigla ou nome igual > nome parecido. O nome parecido
+    só vale quando há um único candidato de cada lado, para não trocar disciplinas entre si.
+    """
+    by_id = {c.id: c for c in pool}
+    found: dict[int, Course] = {}
+    used: set[int] = set()
+    for i, row in enumerate(rows):
+        key = link_key(term, row.code)
+        if key in links:
+            course = by_id.get(links[key]) if links[key] is not None else None
+            if course is not None and course.id not in used:
+                found[i] = course
+                used.add(course.id)
+            else:
+                found[i] = None  # "criar como nova" escolhido na prévia
+    for i, row in enumerate(rows):
+        if i in found:
+            continue
+        course = next((c for c in pool if c.id not in used and _same(row, c)), None)
+        if course is not None:
+            found[i] = course
+            used.add(course.id)
+    for i, row in enumerate(rows):
+        if i in found:
+            continue
+        candidates = [c for c in pool if c.id not in used and _similar(row, c)]
+        rivals = [r for j, r in enumerate(rows) if j not in found and candidates and _similar(r, candidates[0])]
+        if len(candidates) == 1 and len(rivals) == 1:
+            found[i] = candidates[0]
+            used.add(candidates[0].id)
+    return {i: c for i, c in found.items() if c is not None}
 
 
 def _values(row: TranscriptRow, status: CourseStatus) -> dict:
@@ -310,15 +375,26 @@ def _values(row: TranscriptRow, status: CourseStatus) -> dict:
     return values
 
 
-def plan_import(db: Session, transcript: Transcript) -> ImportPlan:
+def plan_import(
+    db: Session, transcript: Transcript, links: Optional[dict[str, Optional[int]]] = None
+) -> ImportPlan:
+    """Prévia da importação. `links`: vínculos escolhidos na prévia (linha -> id da disciplina
+    do site, ou None para criar como nova)."""
     courses = list(db.exec(select(Course)).all())
     items: list[PlanItem] = []
     matched: set[int] = set()
+    links = links or {}
 
     for term in transcript.terms:
         pool = [c for c in courses if c.term == term.number]
+        importable = [r for r in term.rows if row_status(r) is not None and r.credits is not None]
+        term_matches = _match_term(importable, pool, links, term.number)
+        match_of = {id(r): term_matches.get(i) for i, r in enumerate(importable)}
         for row in term.rows:
-            item = PlanItem(term=term.number, term_label=term.label, code=row.code, name=row.name, action="")
+            item = PlanItem(
+                term=term.number, term_label=term.label, code=row.code, name=row.name, action="",
+                key=link_key(term.number, row.code),
+            )
             items.append(item)
             status = row_status(row)
             if status is None:
@@ -328,7 +404,7 @@ def plan_import(db: Session, transcript: Transcript) -> ImportPlan:
                 item.action, item.reason = "ignorar", "atividade sem créditos (não entra no CR)"
                 continue
             values = _values(row, status)
-            course = _match(row, pool, matched)
+            course = match_of.get(id(row))
             if course is None:
                 item.action, item.values = "criar", values
                 if row.situation_code == "ADI":
@@ -336,8 +412,12 @@ def plan_import(db: Session, transcript: Transcript) -> ImportPlan:
                 continue
             matched.add(course.id)
             item.course_id = course.id
+            item.pdf_name = row.name
             item.name = course.name  # mostra o nome como está no site
+            item.linked = item.key in links
             changes = {}
+            if _plain(course.name) != _plain(row.name):
+                values = {"name": row.name, **values}  # passa a usar o nome oficial do histórico
             for name, new in values.items():
                 old = getattr(course, name)
                 old = old.value if isinstance(old, CourseStatus) else old
@@ -375,6 +455,15 @@ def plan_import(db: Session, transcript: Transcript) -> ImportPlan:
         for t in transcript.terms
     ]
     imported_terms = {t.number for t in transcript.terms}
+    # Disciplinas do site sem par: viram opção de vínculo nas linhas do mesmo período.
+    for item in items:
+        fuzzy = item.course_id is not None and _plain(item.pdf_name) != _plain(item.name)
+        if item.action == "criar" or fuzzy or (item.course_id is not None and item.linked):
+            item.candidates = [
+                (c.id, c.name) for c in courses
+                if c.term == item.term and c.status != CourseStatus.DROPPED
+                and (c.id not in matched or c.id == item.course_id)
+            ]
     missing = [
         c for c in courses
         if c.id not in matched and c.term in imported_terms and c.status != CourseStatus.DROPPED

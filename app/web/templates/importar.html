@@ -3,8 +3,21 @@
 {% macro fmt(field, value) -%}
   {%- if value is none -%}—
   {%- elif field == 'status' -%}{{ value }}
-  {%- elif field == 'program' -%}{{ value }}
+  {%- elif field in ('program', 'name') -%}{{ value }}
   {%- else -%}{{ value | br }}{%- endif -%}
+{%- endmacro %}
+{% macro link_select(i) -%}
+  {%- if i.candidates %}
+  <label class="link-pick">
+    <span>{{ 'É a mesma que' if i.action == 'criar' else 'Vinculada a' }}:</span>
+    <select name="vinculo_{{ i.key }}" form="import-form">
+      <option value="nova" {{ 'selected' if i.course_id is none }}>nenhuma (criar nova)</option>
+      {% for cid, cname in i.candidates %}
+        <option value="{{ cid }}" {{ 'selected' if i.course_id == cid }}>{{ cname }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  {%- endif %}
 {%- endmacro %}
 {% block content %}
 <header class="top">
@@ -49,6 +62,7 @@
           <span><strong>{{ i.name }}</strong> <small>{{ i.code }} · {{ i.term }}º período</small></span>
           <span class="import-what">{{ i.values.credits | br }} créditos · {{ i.values.status }}{% if i.values.final_grade is defined %} · média {{ i.values.final_grade | br }}{% endif %}</span>
           {% if i.reason %}<small class="note">{{ i.reason }}</small>{% endif %}
+          {{ link_select(i) }}
         </li>
       {% endfor %}
     </ul>
@@ -65,6 +79,7 @@
           <span class="import-what">
             {% for field, change in i.changes.items() %}{{ field_labels[field] }}: {{ fmt(field, change[0]) }} → {{ fmt(field, change[1]) }}{% if not loop.last %} · {% endif %}{% endfor %}
           </span>
+          {{ link_select(i) }}
         </li>
       {% endfor %}
     </ul>
@@ -93,11 +108,14 @@
   {% endif %}
 
   <section class="card import-actions">
-    {% if plan.to_create or plan.to_update %}
-      <form method="post" action="/historico/importar/confirmar">
-        <input type="hidden" name="dados" value="{{ payload }}">
+    <form id="import-form" method="post" action="/historico/importar/confirmar">
+      <input type="hidden" name="dados" value="{{ payload }}">
+      {% if plan.to_create or plan.to_update %}
         <button type="submit" class="btn">Importar {{ (plan.to_create | length) + (plan.to_update | length) }} alteração(ões)</button>
-      </form>
+      {% endif %}
+      <button type="submit" class="chip" formaction="/historico/importar/previa">Atualizar prévia com os vínculos</button>
+    </form>
+    {% if plan.to_create or plan.to_update %}
       <p class="note">Tudo entra num lote só: "Desfazer" reverte a importação inteira. Horários das disciplinas em curso você define depois, no Histórico.</p>
     {% else %}
       <p class="note">O site já está igual ao histórico. Nada a importar.</p>
